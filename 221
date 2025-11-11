@@ -1,0 +1,696 @@
+-- always load these first
+local function load(loadobj)
+    repeat task.wait() until loadobj
+end
+
+-- anti-afk
+local VirtualUser=game:service'VirtualUser'
+game:service'Players'.LocalPlayer.Idled:connect(function()
+    warn("anti-afk")
+    VirtualUser:CaptureController()
+    VirtualUser:ClickButton2(Vector2.new())
+end)
+
+-- Cleanup old instance if exists
+local CoreGui = game:GetService("CoreGui")
+if _G.NullHubConnections then
+    for _, conn in ipairs(_G.NullHubConnections) do
+        pcall(conn.Disconnect, conn)
+    end
+    _G.NullHubConnections = nil
+end
+if CoreGui:FindFirstChild("fu8rj82n") then
+    CoreGui:FindFirstChild("fu8rj82n"):Destroy()
+end
+
+-- Load external UI library
+local lib = loadstring(
+    game:HttpGet(
+        'https://raw.githubusercontent.com/xyzmsl/Null-Hub/refs/heads/main/Null%20Hub/library.lua'
+    )
+)()
+local UI = lib:CreateWindow('Null Hub', 'by Null Core')
+local Home = UI:addPage('Home', 1, true, 6)
+local Misc = UI:addPage('Misc', 2, false, 6)
+local AutoFarm = UI:addPage('AutoFarm', 3, false, 6)
+local Other = UI:addPage('Other', 4, false, 6)
+local Settings = UI:addPage('Settings', 5, false, 6)
+
+-- Local variables
+local RunService = game:GetService('RunService')
+local plrs = game:GetService('Players')
+local plr = plrs.LocalPlayer
+local workspace = game:GetService('Workspace')
+local isAutoDodge = false
+local dodgeConn = nil
+local isRunning = false
+local distanceslider = 12
+local atransform = false
+local isM1Enabled = false
+local isM2Enabled = false
+local isMove1Enabled = false
+local isMove2Enabled = false
+local isMove3Enabled = false
+local isMove4Enabled = false
+local m1Cooldown = 0.1
+local m2Cooldown = 0.1
+local moveCooldown = 0.5
+local connections = {}
+local currentTarget = nil
+local selectedEnemies = { nil, nil, nil, nil }
+local toggleKey = Enum.KeyCode.Insert
+local lastDistanceNotification = 0
+local input = plr.Backpack:FindFirstChild('Input')
+    or game.ReplicatedStorage:FindFirstChild('Input')
+local m1 = { 'm1', { shift = false, running = false, inair = false } }
+local m2 = { 'm2', { shift = false, running = false, inair = false } }
+local keybindSettings = {
+    toggleKey = Enum.KeyCode.Insert
+}
+local STAFF_IDS = {
+    633527, 41737073, 404567778, 10107856, 2049564194,
+    29272034, 34521281, 40118429, 28885841, 3254, 10190020, 5254258
+}
+
+-- Notification function
+local function sendNotification(title, text, duration)
+    game:GetService("StarterGui"):SetCore("SendNotification", {
+        Title = title,
+        Text = text,
+        Duration = duration or 5
+    })
+end
+
+-- Wait for HUD to load
+local function getHotbarSlot(slotName)
+    local hud = plr:WaitForChild("PlayerGui"):WaitForChild("HUD")
+    local hotbar = hud:WaitForChild("Hotbar"):WaitForChild("Bar")
+    return hotbar:FindFirstChild(tostring(slotName))
+end
+
+-- Teleport locations
+local teleportLocations = {
+    ["Default Spawn"] = CFrame.new(-6011, 21, -4228),
+    ["Kame House"] = CFrame.new(-5820, 19, -5943),
+    ["Central City"] = CFrame.new(-3351, 22, -1725),
+    ["Parsley City"] = CFrame.new(-1933, 22, -2970),
+    ["Capsule Corp"] = CFrame.new(-1096, 22, -2817),
+    ["Central City"] = CFrame.new(-3795, 34, -1641),
+    ["West City"] = CFrame.new(-338, 22, -3173),
+    ["Lookout"] = CFrame.new(2693, 4878, -2496),
+    ["South City"] = CFrame.new(-487, 20, -6730),
+    ["1v1 Spot"] = CFrame.new(-2684, 42, -7704),    
+    ["Satan City"] = CFrame.new(-5820, 144, -2515),
+    ["North Mountains"] = CFrame.new(-3971, 196, 1437),
+    ["Wastelands"] = CFrame.new(1556, 209, 440),
+    ["Namek Island"] = CFrame.new(1440, 267, 5269),
+    ["Trunks Raid"] = CFrame.new(-1121, 23, -2880),
+    ["Saibaman Raid"] = CFrame.new(2608, 67, -397),
+    ["Red Ribbon Dungeon"] = CFrame.new(-5163, 48, -3355)
+}
+
+local function waitForGame()
+    local plr = plrs.LocalPlayer
+    if not plr then
+        repeat
+            plr = plrs.LocalPlayer
+            task.wait()
+        until plr
+    end
+    if not plr.Character or not plr.Character:FindFirstChild("Humanoid") then
+        plr.CharacterAdded:Wait()
+        plr.Character:WaitForChild("Humanoid")
+    end
+    workspace:WaitForChild("Terrain")
+end
+
+-- Run the check
+waitForGame()
+
+-- Wait for game and character to load
+load(game:IsLoaded())
+load(plr.Character)
+load(plr.Character:FindFirstChild('Block'))
+
+-- Service references
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
+local VirtualInputManager = game:GetService("VirtualInputManager")
+
+-- Save/Load keybind
+local function saveKeybind(keyCode)
+    local keybindStorage = ReplicatedStorage:FindFirstChild("NullHubKeybind")
+    if not keybindStorage then
+        keybindStorage = Instance.new("StringValue")
+        keybindStorage.Name = "NullHubKeybind"
+        keybindStorage.Parent = ReplicatedStorage
+    end
+    keybindStorage.Value = keyCode.Name
+end
+
+local function loadKeybind()
+    local keybindStorage = ReplicatedStorage:FindFirstChild("NullHubKeybind")
+    if keybindStorage and keybindStorage:IsA("StringValue") then
+        local keyCode = Enum.KeyCode[keybindStorage.Value]
+        if keyCode then keybindSettings.toggleKey = keyCode end
+    end
+end
+loadKeybind()
+
+-- Toggle UI
+local function toggleUI()
+    local frame = CoreGui:FindFirstChild("fu8rj82n")
+    if frame and frame.Frame then
+        frame.Frame.Visible = not frame.Frame.Visible
+    end
+end
+
+table.insert(connections, UserInputService.InputBegan:Connect(function(input, gp)
+    if gp then return end
+    if input.KeyCode == keybindSettings.toggleKey then toggleUI() end
+end))
+
+-- Staff kick
+local function checkStaff(p)
+    for _, id in ipairs(STAFF_IDS) do
+        if p.UserId == id then
+            plr:Kick('STAFF detected: ' .. p.Name .. ' (' .. id .. ')')
+            return true
+        end
+    end
+    return false
+end
+
+-- Validate enemy
+local function isValidEnemy(npc, partialName)
+    if not npc or not npc.Parent then return false end
+    local hum = npc:FindFirstChildOfClass('Humanoid')
+    if not hum or hum.Health <= 0 then return false end
+    if npc:FindFirstChild('Dead') or npc:FindFirstChild('Ragdoll') then return false end
+    if not partialName or partialName == "" then return false end
+    return string.find(string.lower(npc.Name), string.lower(partialName)) ~= nil
+end
+
+-- Get next target
+local function getNextTarget()
+    local hrp = plr.Character and plr.Character:FindFirstChild('HumanoidRootPart')
+    if not hrp then return nil end
+
+    local closest, minDist = nil, math.huge
+    for _, partialName in ipairs(selectedEnemies) do
+        if partialName and partialName ~= "" then
+            for _, npc in ipairs(workspace.Enemies:GetChildren()) do
+                if isValidEnemy(npc, partialName) then
+                    local root = npc:FindFirstChild('HumanoidRootPart')
+                    if root then
+                        local dist = (hrp.Position - root.Position).Magnitude
+                        if dist < minDist then
+                            closest = npc
+                            minDist = dist
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return closest
+end
+
+-- Enemy cache
+local enemyNamesSet = {}
+local elist = {}
+local enemyCache = {}
+
+local function updateEnemyCache()
+    enemyCache = {}
+    for _, npc in ipairs(Workspace.Enemies:GetChildren()) do
+        if isValidEnemy(npc) and npc:FindFirstChild('HumanoidRootPart') then
+            table.insert(enemyCache, npc)
+        end
+    end
+end
+
+for _, npc in ipairs(Workspace.Enemies:GetChildren()) do
+    if npc:IsA('Model') and npc:FindFirstChild('Humanoid') then
+        local name = npc.Name
+        if not enemyNamesSet[name] then
+            enemyNamesSet[name] = true
+            table.insert(elist, name)
+        end
+        if isValidEnemy(npc) and npc:FindFirstChild('HumanoidRootPart') then
+            table.insert(enemyCache, npc)
+        end
+    end
+end
+table.sort(elist)
+
+-- Connect enemy events
+table.insert(connections, Workspace.Enemies.ChildAdded:Connect(function(child)
+    if isValidEnemy(child) and child:FindFirstChild('HumanoidRootPart') then
+        table.insert(enemyCache, child)
+        local name = child.Name
+        if not enemyNamesSet[name] then
+            enemyNamesSet[name] = true
+            table.insert(elist, name)
+            table.sort(elist)
+        end
+    end
+end))
+
+table.insert(connections, Workspace.Enemies.ChildRemoved:Connect(updateEnemyCache))
+
+-- Staff check
+table.insert(connections, plrs.PlayerAdded:Connect(function(p) task.wait(1); checkStaff(p) end))
+for _, p in ipairs(plrs:GetPlayers()) do if p ~= plr then checkStaff(p) end end
+
+-- Update input
+local function updateInput()
+    input = plr.Backpack:FindFirstChild('Input') or ReplicatedStorage:FindFirstChild('Input')
+    if not input then
+        isM1Enabled = false; isM2Enabled = false
+        isMove1Enabled = false; isMove2Enabled = false; isMove3Enabled = false
+    end
+end
+
+local function startDodge()
+    if dodgeConn then dodgeConn:Disconnect() end
+    if not input then return end
+    dodgeConn = RunService.Heartbeat:Connect(function()
+        if plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") then
+            pcall(function()
+                input:FireServer("dodger", { chara = plr.Character, flash = false })
+            end)
+        end
+    end)
+    table.insert(connections, dodgeConn)
+end
+
+local function stopDodge()
+    if dodgeConn then
+        dodgeConn:Disconnect()
+        dodgeConn = nil
+    end
+end
+
+-- Player list
+local PLIST = {}
+local function updatePlayerList()
+    PLIST = {}
+    for _, p in ipairs(plrs:GetPlayers()) do if p ~= plr then table.insert(PLIST, p.Name) end end
+end
+updatePlayerList()
+table.insert(connections, plrs.PlayerAdded:Connect(updatePlayerList))
+table.insert(connections, plrs.PlayerRemoving:Connect(updatePlayerList))
+
+-- Home
+Home:addLabel('Current Time: ' .. os.date('!%I:%M %p', os.time() + (2 * 3600)))
+Home:addButton('Discord Server', function()
+    setclipboard('https://discord.gg/nullhub')
+end)
+
+Home:addSlider('Telespeed', 50, 15000, function(telespeed)
+    _G.TeleSpeed_Bind = "Q"
+    down = false
+    velocity = Instance.new("BodyVelocity")
+    velocity.maxForce = Vector3.new(10000000, 0, 10000000)
+    local speed = telespeed
+    gyro = Instance.new("BodyGyro")
+    gyro.maxTorque = Vector3.new(10000000, 0, 10000000)
+    local hum = game.Players.LocalPlayer.Character.Humanoid
+    function onButton1Down(mouse)
+        down = true
+        velocity.Parent = game.Players.LocalPlayer.Character.UpperTorso
+        velocity.velocity = (hum.MoveDirection) * speed
+        gyro.Parent = game.Players.LocalPlayer.Character.UpperTorso
+        while down do
+            if not down then
+                break
+            end
+            velocity.velocity = (hum.MoveDirection) * speed
+            local refpos = gyro.Parent.Position +
+                (gyro.Parent.Position - workspace.CurrentCamera.CoordinateFrame.p).unit * 5
+            gyro.cframe = CFrame.new(gyro.Parent.Position, Vector3.new(refpos.x, gyro.Parent.Position.y, refpos.z))
+            wait(0.1)
+        end
+    end
+
+    function onButton1Up(mouse)
+        velocity.Parent = nil
+        gyro.Parent = nil
+        down = false
+    end
+
+    function onSelected(mouse)
+        mouse.KeyDown:connect(function(k)
+            if k:upper() == _G.TeleSpeed_Bind then
+                onButton1Down(mouse)
+            end
+        end)
+        mouse.KeyUp:connect(function(k)
+            if k:upper() == _G.TeleSpeed_Bind then
+                onButton1Up(mouse)
+            end
+        end)
+    end
+
+    onSelected(game.Players.LocalPlayer:GetMouse())
+end)
+
+-- Misc
+Misc:addDropdown('Teleport to Player', PLIST, 4, function(value)
+    local found = false
+    for _, p in ipairs(plrs:GetPlayers()) do
+        if p.Name == value and p.Character and p.Character:FindFirstChild('HumanoidRootPart')
+        and plr.Character and plr.Character:FindFirstChild('HumanoidRootPart') then
+            plr.Character.HumanoidRootPart.CFrame = p.Character.HumanoidRootPart.CFrame * CFrame.new(0, 2, 1)
+            found = true; break
+        end
+    end
+end)
+
+Misc:addToggle('Ultra Instinct (Semi-Godmode)', function(state)
+    isAutoDodge = state
+    if state then
+        startDodge()
+        sendNotification("Semi-Godmode", "Enabled", 3)
+    else
+        stopDodge()
+        sendNotification("Semi-Godmode", "Disabled", 2)
+    end
+end)
+
+
+Misc:addLabel("Teleport Locations")
+local locationNames = {}
+for name, _ in pairs(teleportLocations) do
+    table.insert(locationNames, name)
+end
+table.sort(locationNames)
+
+Misc:addDropdown('Select Location', locationNames, 4, function(selectedName)
+    local targetCFrame = teleportLocations[selectedName]
+    if targetCFrame and plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") then
+        plr.Character.HumanoidRootPart.CFrame = targetCFrame
+    end
+end)
+
+Misc:addButton('Bugged/Small Character (Character creation only)', function()
+    local args = {
+        "update",
+        {
+            Bulk = 0/0,
+            Height = 0/0
+        }
+    }
+    game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui"):WaitForChild("CharacterCreator"):WaitForChild("Communicate"):FireServer(unpack(args))
+end)
+
+AutoFarm:addLabel('Multi-Target System')
+for i = 1, 4 do
+    AutoFarm:addTextBox('Target ' .. i, "", function(value)
+        selectedEnemies[i] = value ~= "" and value or nil
+    end)
+end
+AutoFarm:addButton('Clear All Targets', function()
+    for i = 1, 4 do selectedEnemies[i] = nil end
+end)
+
+AutoFarm:addToggle('Toggle Autofarm', function(value)
+    isRunning = value
+    if value then
+        local lastTarget = nil
+        local baseLerpAlpha = 0.8
+        updateInput()
+
+        local targetCFrame = nil
+        local moveLerpAlpha = 0.3
+        local deathConnections = {}
+
+        local function connectDeathListeners(npc)
+            if not npc then return end
+            local hum = npc:FindFirstChildOfClass("Humanoid")
+            if not hum then return end
+
+            local healthConn = hum.HealthChanged:Connect(function(h)
+                if h <= 0 then currentTarget = nil end
+            end)
+            local deathConn = npc.ChildAdded:Connect(function(c)
+                if c.Name == "Dead" or c.Name == "Ragdoll" then currentTarget = nil end
+            end)
+
+            table.insert(deathConnections, healthConn)
+            table.insert(deathConnections, deathConn)
+        end
+
+        local movementConnection
+        movementConnection = RunService.Heartbeat:Connect(function(dt)
+            if not isRunning or not plr.Character or not plr.Character:FindFirstChild('HumanoidRootPart') or plr.Character.Humanoid.Health <= 0 then
+                if movementConnection then movementConnection:Disconnect() end
+                currentTarget = nil
+                return
+            end
+
+            local hasTarget = false
+            for _, v in ipairs(selectedEnemies) do if v then hasTarget = true; break end end
+            if not hasTarget then
+                isRunning = false
+                return
+            end
+
+            if currentTarget and (
+                not currentTarget.Parent or
+                not currentTarget:FindFirstChild('HumanoidRootPart') or
+                currentTarget:FindFirstChild('Dead') or
+                currentTarget:FindFirstChild('Ragdoll') or
+                currentTarget:FindFirstChildOfClass('Humanoid').Health <= 0
+            ) then
+                currentTarget = nil
+            end
+
+            if not currentTarget then
+                currentTarget = getNextTarget()
+                if currentTarget then
+                    connectDeathListeners(currentTarget)
+                    if lastTarget ~= currentTarget then
+                        lastTarget = currentTarget
+                    end
+                else
+                    return
+                end
+            end
+
+            if currentTarget then
+                local targetRoot = currentTarget:FindFirstChild('HumanoidRootPart')
+                local hrp = plr.Character:FindFirstChild('HumanoidRootPart')
+                if not targetRoot or not hrp then return end
+
+                local predRoot = targetRoot.Position + targetRoot.Velocity * dt
+
+                local desiredOffset = (targetRoot.CFrame * CFrame.new(0, 0, distanceslider)).Position
+                local desiredCF = CFrame.lookAt(desiredOffset, predRoot)
+
+                if not targetCFrame then
+                    targetCFrame = desiredCF
+                    hrp.CFrame = desiredCF
+                end
+
+                targetCFrame = targetCFrame:Lerp(desiredCF, moveLerpAlpha)
+                hrp.CFrame = targetCFrame
+
+                local hum = plr.Character:FindFirstChildOfClass("Humanoid")
+                if hum then
+                    hum.HipHeight = math.max(2, (targetRoot.Position.Y - hrp.Position.Y) * 0.5 + 2)
+                end
+            end
+        end)
+        table.insert(connections, movementConnection)
+
+        task.spawn(function()
+            local lastM1Time = 0
+            local lastM2Time = 0
+            local lastMoveTime = 0
+            while isRunning do
+                updateInput()
+                if isRunning and currentTarget and currentTarget.Parent and currentTarget:FindFirstChild('HumanoidRootPart')
+                and plr.Character and plr.Character:FindFirstChild('HumanoidRootPart') then
+                    local t = tick()
+                    local targetRoot = currentTarget:FindFirstChild('HumanoidRootPart')
+                    local hrp = plr.Character:FindFirstChild('HumanoidRootPart')
+
+                    if isM1Enabled and input and t - lastM1Time >= m1Cooldown then
+                        local direction = (targetRoot.Position - hrp.Position).Unit
+                        local velo = direction * 100
+                        local args = { 'm1', { shift = false, running = false, inair = false, velo = velo } }
+                        pcall(function() input:FireServer(unpack(args)) end)
+                        lastM1Time = t
+                    end
+
+                    if isM2Enabled and input and t - lastM2Time >= m2Cooldown then
+                        pcall(function() input:FireServer(unpack(m2)) end)
+                        lastM2Time = t
+                    end
+
+                    if (isMove1Enabled or isMove2Enabled or isMove3Enabled or isMove4Enabled) and input and t - lastMoveTime >= moveCooldown then
+                        if targetRoot and hrp then
+                            local dir = (targetRoot.Position - hrp.Position).Unit
+                            local mousehit = hrp.Position + dir * 50
+
+                            if isMove1Enabled then
+                                local slot7 = getHotbarSlot(7)
+                                if slot7 then
+                                    pcall(function()
+                                        input:FireServer("usemove", { HotbarGui = slot7, mousehit = CFrame.new(mousehit) })
+                                    end)
+                                end
+                            end
+
+                            if isMove2Enabled then
+                                local slot8 = getHotbarSlot(8)
+                                if slot8 then
+                                    pcall(function()
+                                        input:FireServer("usemove", { HotbarGui = slot8, mousehit = CFrame.new(mousehit) })
+                                    end)
+                                end
+                            end
+
+                            if isMove3Enabled then
+                                local slot9 = getHotbarSlot(9)
+                                if slot9 then
+                                    pcall(function()
+                                        input:FireServer("usemove", { HotbarGui = slot9, mousehit = CFrame.new(mousehit) })
+                                    end)
+                                end
+                            end
+
+                            if isMove4Enabled then
+                                local slot0 = getHotbarSlot(10)
+                                if slot0 then
+                                    pcall(function()
+                                        input:FireServer("usemove", { HotbarGui = slot0, mousehit = CFrame.new(mousehit) })
+                                    end)
+                                end
+                            end
+
+                        end
+                        lastMoveTime = t
+                    end
+                end
+                task.wait(math.min(m1Cooldown, m2Cooldown, moveCooldown))
+            end
+        end)
+    else
+        for _, c in ipairs(deathConnections) do pcall(c.Disconnect, c) end
+        deathConnections = {}
+        currentTarget = nil
+        for _, c in ipairs(connections) do pcall(c.Disconnect, c) end
+        connections = {}
+    end
+end)
+
+AutoFarm:addLabel('AutoFarm Settings', 'Self explanatory')
+AutoFarm:addToggle('Auto Transform', function(atrans) 
+    if atrans then
+        atransform = true
+        while atransform do
+            task.wait(6)
+            VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.G, false, game)
+            task.wait()
+            VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.G, false, game)
+        end
+    else
+        atransform = false
+    end
+end)
+AutoFarm:addToggle('Toggle M1', function(v) isM1Enabled = v end)
+AutoFarm:addToggle('Toggle M2', function(v) isM2Enabled = v end)
+AutoFarm:addLabel('Move Spam (Targeted)')
+AutoFarm:addToggle('Toggle Move 1 (Slot 7)', function(v) isMove1Enabled = v end)
+AutoFarm:addToggle('Toggle Move 2 (Slot 8)', function(v) isMove2Enabled = v end)
+AutoFarm:addToggle('Toggle Move 3 (Slot 9)', function(v) isMove3Enabled = v end)
+AutoFarm:addToggle('Toggle Move 4 (Slot 0)', function(v) isMove4Enabled = v end)
+AutoFarm:addSlider('AutoFarm Distance', 1, 20, function(v) distanceslider = v end)
+
+-- SafeMode
+local SAFE_LOCATION = Vector3.new(2722, 4878, -2470)
+local HEALTH_THRESHOLD = 0.20
+local TELEPORT_COOLDOWN = 5
+local lastTeleport = 0
+local safeModeEnabled = false
+local safeModeConn = nil
+local safeModeRespawnConn = nil
+
+local function safeTeleport()
+    local root = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+    if root then
+        root.CFrame = CFrame.new(SAFE_LOCATION)
+    end
+end
+
+local function monitorHealth()
+    local hum = plr.Character and plr.Character:FindFirstChildOfClass("Humanoid")
+    if not hum then return end
+    safeModeConn = hum.HealthChanged:Connect(function(health)
+        if not safeModeEnabled then return end
+        if health / hum.MaxHealth < HEALTH_THRESHOLD then
+            local now = tick()
+            if now - lastTeleport >= TELEPORT_COOLDOWN then
+                lastTeleport = now
+                safeTeleport()
+            end
+        end
+    end)
+end
+
+local function startSafeMode()
+    if safeModeConn then safeModeConn:Disconnect() end
+    if safeModeRespawnConn then safeModeRespawnConn:Disconnect() end
+    monitorHealth()
+    safeModeRespawnConn = plr.CharacterAdded:Connect(function()
+        task.wait(1)
+        monitorHealth()
+    end)
+end
+
+local function stopSafeMode()
+    if safeModeConn then safeModeConn:Disconnect(); safeModeConn = nil end
+    if safeModeRespawnConn then safeModeRespawnConn:Disconnect(); safeModeRespawnConn = nil end
+end
+
+Other:addToggle('SafeMode', function(state)
+    safeModeEnabled = state
+    if state then
+        startSafeMode()
+        sendNotification("Safe Mode", "Enabled - Auto TP at 20% HP", 4)
+    else
+        stopSafeMode()
+        sendNotification("Safe Mode", "Disabled", 3)
+    end
+end)
+
+Other:addButton("DIE", function()
+    local char = plr.Character
+    if char and char:FindFirstChild("Humanoid") then
+        char.Humanoid.Health = 0
+    end
+end)
+
+Settings:addTextBox("Set Toggle UI Keybind", keybindSettings.toggleKey.Name, function(value)
+    local upperValue = string.upper(value)
+    local newKeyCode = nil
+    for _, keyCode in pairs(Enum.KeyCode:GetEnumItems()) do
+        if string.upper(keyCode.Name) == upperValue then
+            newKeyCode = keyCode
+            break
+        end
+    end
+    if newKeyCode then
+        keybindSettings.toggleKey = newKeyCode
+        saveKeybind(newKeyCode)
+        Settings:editLabel("Current Keybind", "Current Keybind: " .. newKeyCode.Name)
+    end
+end)
+
+Settings:addLabel("Current Keybind: " .. keybindSettings.toggleKey.Name)
+Settings:addButton("Toggle UI Now", toggleUI)
+
+_G.NullHubConnections = connections
